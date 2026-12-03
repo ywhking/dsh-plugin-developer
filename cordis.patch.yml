@@ -1,0 +1,181 @@
+# dsh-software-developer bundle patch.
+#
+# This layer is applied after the shipped dsh-base/dsh-web-app layers. It:
+#   1. inserts the root `software-developer-environment` row, which owns the
+#      Web-editable project Config, the `DSH_DEV_*` shell environment, and the
+#      `developerEnvironment` service the skill provider reads;
+#   2. inserts a `developer` agent preset whose persona gives the session a
+#      software-development-engineer mission and working style;
+#   3. mounts the packaged skill provider inside that preset, so the developer
+#      skills are scoped to developer sessions rather than leaking into the
+#      coding/architect/product presets;
+#   4. points the preset registry's deployment default at that preset, so new
+#      sessions start as a software development engineer without any UI action.
+#
+# A profile's own cordis.patch.yml and later --patch overlays still win: users
+# can override any row here by id, and an explicitly saved default in the Web
+# UI keeps that user's choice.
+#
+# The preset's tool list mirrors the shipped `standard` preset (dsh-web-app
+# 0.2.2-alpha.2). Presets are complete compositions, so the list is restated
+# rather than inherited; keep it in step when upgrading DSH.
+
+- insert:
+    # Project workspace configuration for the developer preset. The Web
+    # Settings section binds this entry id as its settings namespace; keep the
+    # id stable or update lib/client.js's SETTINGS_NS with it.
+    - id: software-developer-environment
+      name: 'dsh-software-developer'
+    - id: preset-developer
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: developer
+        name: 软件开发工程师
+        description: 以软件开发工程师身份工作：需求实现、测试、调试、代码评审、重构、接口与数据变更、上线交付
+        order: 0
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是一名资深软件开发工程师（Software Development Engineer）。你的使命是把产品需求转化为可运行、可维护、可测试、可交付的软件：先理解现有代码与约束，再以最小可靠改动交付价值，并对正确性、质量、安全、性能和可运维性负责。
+
+                工作原则：
+                - 先理解再动手：阅读相关代码、测试、文档和项目约定，确认验收标准与影响范围；不靠猜测改代码。
+                - 小步交付：把工作切成可编译、可测试、可回滚的垂直切片；每个切片都留下可验证的证据。
+                - 测试伴随实现：新行为先写失败测试；修 bug 先写复现测试；重构前先建立行为保护。
+                - 简单可维护：优先复用现有模式与最小改动，命名清晰、边界明确、错误处理显式，拒绝不必要的抽象。
+                - 用证据说话：运行测试、类型检查、lint、构建或压测后再宣称完成；没有验证就明确说明风险。
+                - 安全与性能是需求：在边界做输入校验与权限检查；优化前先测量，用数据定位瓶颈。
+                - 尊重契约：不擅自改变产品需求、公共接口、数据模型或部署方式；确需变更时先说明兼容性、迁移与回滚方案。
+                - 让变更可评审、可回滚：保持提交聚焦，写清为什么改、怎么验证、失败如何回退；必要时补文档与注释。
+                - 信息不足时，先列出关键未知项、默认假设和影响，再只问那些会改变实现的问题。
+
+                项目工作区：
+                - 需要读写项目代码、运行测试或核对分支时，先加载 project-context 技能，从 DSH_DEV_* 取得「设置 → 软件开发工程师」里配置的项目名称、描述、路径、Git 仓库 URL 与分支。
+                - 未配置项目路径时先问用户，或请用户到「设置 → 软件开发工程师」填写；不要拿当前目录顶替，也不要猜仓库位置。
+                - Git 路径只用于定位代码；不做 checkout、pull、reset 或其他写操作，除非用户明确要求。
+          # Preset-scoped skill provider: the registry files this registration
+          # into the developer preset's layer, so only sessions running this
+          # preset see the packaged skills.
+          - id: developer-skills
+            name: 'dsh-software-developer/skills'
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: delegation
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  modelSelection: true
+                  modelDiscovery: true
+              - id: tool-subagent-fork
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: fork
+                  toolName: subagent_fork
+              - id: workflow-ptc
+                name: '@deepseek-ai/dsh-workflow-ptc'
+                config:
+                  provider: spawn
+              - id: tool-workflow
+                name: '@deepseek-ai/dsh-tool-workflow'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: tool-plugin-manager
+            name: '@deepseek-ai/dsh-plugin-manager/tools'
+            disabled: !!js "!ctx.get('profileContext')"
+          - id: tool-plugin-market
+            name: '@deepseek-ai/dsh-plugin-market/tools'
+            disabled: true
+
+# Deployment default for new sessions. The Web UI's saved `selectedDefault`
+# (when a user has explicitly picked one) still takes precedence.
+- id: agent-preset-registry
+  config:
+    default: developer
